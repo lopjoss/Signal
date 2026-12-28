@@ -1,7 +1,7 @@
 [package]
 name = "lopjoss/signal"
 description = "A typed Luau signal implementation for Roblox with extensive method chaining to manipulate events"
-version = "1.0.1"
+version = "1.0.2"
 license = "MIT"
 registry = "https://github.com/UpliftGames/wally-index"
 realm = "shared"

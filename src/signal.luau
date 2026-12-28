@@ -4,11 +4,9 @@
 -- signal implementation by @lopjoss
 
 local module = {}
+module.__index = module
 
-local methods = {}
-local connectionMethods = {} :: connectionClassMethods<>
-
-local signalMT = {__index = methods}
+local connectionMethods = {}
 local connectionMT = {__index = connectionMethods}
 local threadPool : {thread} = {}
 
@@ -34,7 +32,88 @@ type classContent<P...> = {
 	_sourceRBXConnection : RBXScriptConnection?,
 	_connectionCount : number,
 }
-export type classType<P...> = setmetatable<typeof({} :: classContent<P...>), typeof(signalMT)>
+
+type classMethods<P...> = {
+	--[[
+		connects a callback that runs whenever the signal fires
+	]]
+	read Connect : (self : classType<P...>, callback : (P...) -> ()) -> connectionClassType<P...>,
+	--[[
+		connects a callback that runs once and then disconnects
+	]]
+	read Once : (self : classType<P...>, callback : (P...) -> ()) -> connectionClassType<P...>,
+	--[[
+		creates a derived signal that forwards values accepted by the filter
+	]]
+	read Filter : (self : classType<P...>, filter : (P...) -> boolean) -> classType<P...>,
+	--[[
+		creates a derived signal that forwards values rejected by the filter
+	]]
+	read Reject : (self : classType<P...>, filter : (P...) -> boolean) -> classType<P...>,
+	--[[
+		creates a derived signal that forwards transformed values of the same type
+	]]
+	read Transform : (self : classType<P...>, transformer : (P...) -> P...) -> classType<P...>,
+	--[[
+		creates a derived signal that suppresses consecutive duplicate keys using the first value when no selector is provided
+	]]
+	read Distinct : (self : classType<P...>, keySelector : ((P...) -> any)?) -> classType<P...>,
+	--[[
+		creates a derived signal that waits until the source has stopped firing for duration seconds then forwards the most recent values
+	]]
+	read Debounce : (self : classType<P...>, duration : number) -> classType<P...>,
+	--[[
+		creates a derived signal that only forwards every duration seconds
+	]]
+	read Throttle : (self : classType<P...>, duration : number) -> classType<P...>,
+	--[[
+		creates a derived signal that forwards values after duration seconds
+	]]
+	read Delay : (self : classType<P...>, duration : number) -> classType<P...>,
+	--[[
+		creates a derived signal that runs a callback and forwards values unchanged
+	]]
+	read Tap : (self : classType<P...>, callback : (P...) -> ()) -> classType<P...>,
+	--[[
+		creates a derived signal that forwards only the values from the first amount fires
+	]]
+	read Take : (self : classType<P...>, amount : number) -> classType<P...>,
+	--[[
+		creates a derived signal that ignores the first amount fires but forwards the values of the rest
+	]]
+	read Skip : (self : classType<P...>, amount : number) -> classType<P...>,
+	--[[
+		creates a derived signal that forwards values from all provided signals
+	]]
+	read Merge : (self : classType<P...>, ...classType<P...>) -> classType<P...>,
+	--[[
+		fires every connected callback with the provided values
+	]]
+	read Fire : (self : classType<P...>, P...) -> (),
+	--[[
+		yields until the signal fires and returns the fired values
+	]]
+	read Wait : (self : classType<P...>) -> P...,
+	--[[
+		yields until the signal fires or the timeout expires and returns whether it timed out followed by the fired values or no values on timeout
+	]]
+	read AWait : (self : classType<P...>, timeoutDuration : number) -> (boolean, P...),
+	--[[
+		returns every connection currently attached to the signal
+	]]
+	read GetConnections : (self : classType<P...>) -> {connectionClassType<P...>},
+	--[[
+		disconnects every connection
+	]]
+	read DisconnectAll : (self : classType<P...>) -> (),
+	--[[
+		disconnects all connections and source connections
+	]]
+	read Destroy : (self : classType<P...>) -> (),
+
+	read _FireImp : (self : classType<P...>, behaviour : signalBehaviour, P...) -> (),
+}
+export type classType<P...> = classContent<P...> & classMethods<P...>
 
 type connectionClassContent<P...> = {
 	_callback : (P...) -> (),
@@ -47,12 +126,10 @@ type connectionClassContent<P...> = {
 	connected : boolean,
 }
 type connectionClassMethods<P...> = {
-	Disconnect : typeof(
-		--[[
-			disconnects the connection
-		]]
-		function(self : connectionClassType<P...>) end
-	),
+	--[[
+		disconnects the connection
+	]]
+	read Disconnect : (self : connectionClassType<P...>) -> (),
 }
 export type connectionClassType<P...> = connectionClassContent<P...> & connectionClassMethods<P...>
 
@@ -189,22 +266,22 @@ module.new = function<P...>() : classType<P...>
 		_connectionCount = 0,
 	}
 	
-	return setmetatable(content, signalMT)
+	return setmetatable(content, module) :: classType<P...>
 end
 
 --[[
 	creates and returns a new signal that wraps the provided RBXScriptSignal
 	avoid anonymous chaining because destroying the final signal does not disconnect this wrapper, thus leaking memory
 ]]
-module.wrap = function<T...>(RBXSignal : RBXScriptSignal<T...>) : classType<T...>
-	local content : classContent<T...> = {
+module.wrap = function<P...>(RBXSignal : RBXScriptSignal<P...>) : classType<P...>
+	local content : classContent<P...> = {
 		_connectionCount = 0,
 	}
 
 	local self = setmetatable(
 		content,
-		signalMT
-	)
+		module
+	) :: classType<P...>
 	
 	local connection = RBXSignal:Connect(function(...)
 		self:_FireImp("sync", ...)
@@ -215,39 +292,27 @@ module.wrap = function<T...>(RBXSignal : RBXScriptSignal<T...>) : classType<T...
 	return self
 end
 
---[[
-	disconnects all connections and source connections
-]]
-methods.Destroy = function<P...>(self : classType<P...>)
+module.Destroy = function<P...>(self : classType<P...>)
 	self:DisconnectAll()
 
 	disconnectSource(self)
 end
 
---[[
-	connects a callback that runs whenever the signal fires
-]]
-methods.Connect = function<P...>(
+module.Connect = function<P...>(
 	self : classType<P...>,
 	callback : (P...) -> ()
 ) : connectionClassType<P...>	
 	return newConnection(self, callback)
 end
 
---[[
-	connects a callback that runs once and then disconnects
-]]
-methods.Once = function<P...>(
+module.Once = function<P...>(
 	self : classType<P...>,
 	callback : (P...) -> ()
 ) : connectionClassType<P...>
 	return newConnection(self, callback, true)
 end
 
---[[
-	creates a derived signal that forwards values accepted by the filter
-]]
-methods.Filter = function<P...>(
+module.Filter = function<P...>(
 	self : classType<P...>,
 	filter : (P...) -> boolean
 ) : classType<P...>
@@ -258,10 +323,7 @@ methods.Filter = function<P...>(
 	end)
 end
 
---[[
-	creates a derived signal that forwards values rejected by the filter
-]]
-methods.Reject = function<P...>(
+module.Reject = function<P...>(
 	self : classType<P...>,
 	filter : (P...) -> boolean
 ) : classType<P...>
@@ -272,10 +334,7 @@ methods.Reject = function<P...>(
 	end)
 end
 
---[[
-	creates a derived signal that forwards transformed values of the same type
-]]
-methods.Transform = function<P...>(
+module.Transform = function<P...>(
 	self : classType<P...>,
 	transformer : (P...) -> P...
 ) : classType<P...>
@@ -284,10 +343,7 @@ methods.Transform = function<P...>(
 	end)
 end
 
---[[
-	creates a derived signal that suppresses consecutive duplicate keys using the first value when no selector is provided
-]]
-methods.Distinct = function<P...>(
+module.Distinct = function<P...>(
 	self : classType<P...>,
 	keySelector : ((P...) -> any)?
 ) : classType<P...>
@@ -306,10 +362,7 @@ methods.Distinct = function<P...>(
 	end)
 end
 
---[[
-	creates a derived signal that waits until the source has stopped firing for duration seconds then forwards the most recent values
-]]
-methods.Debounce = function<P...>(
+module.Debounce = function<P...>(
 	self : classType<P...>,
 	duration : number
 ) : classType<P...>
@@ -327,10 +380,7 @@ methods.Debounce = function<P...>(
 	end)
 end
 
---[[
-	creates a derived signal that only forwards every duration seconds
-]]
-methods.Throttle = function<P...>(
+module.Throttle = function<P...>(
 	self : classType<P...>,
 	duration : number
 ) : classType<P...>
@@ -347,10 +397,7 @@ methods.Throttle = function<P...>(
 	end)
 end
 
---[[
-	creates a derived signal that forwards values after duration seconds
-]]
-methods.Delay = function<P...>(
+module.Delay = function<P...>(
 	self : classType<P...>,
 	duration : number
 ) : classType<P...>
@@ -361,10 +408,7 @@ methods.Delay = function<P...>(
 	end)
 end
 
---[[
-	creates a derived signal that runs a callback and forwards values unchanged
-]]
-methods.Tap = function<P...>(
+module.Tap = function<P...>(
 	self : classType<P...>,
 	callback : (P...) -> ()
 ) : classType<P...>
@@ -375,10 +419,7 @@ methods.Tap = function<P...>(
 	end)
 end
 
---[[
-	creates a derived signal that forwards only the values from the first amount fires
-]]
-methods.Take = function<P...>(
+module.Take = function<P...>(
 	self : classType<P...>,
 	amount : number
 ) : classType<P...>
@@ -407,10 +448,7 @@ methods.Take = function<P...>(
 	return signal
 end
 
---[[
-	creates a derived signal that ignores the first amount fires but forwards the values of the rest
-]]
-methods.Skip = function<P...>(
+module.Skip = function<P...>(
 	self : classType<P...>,
 	amount : number
 ) : classType<P...>	
@@ -427,10 +465,7 @@ methods.Skip = function<P...>(
 	end)
 end
 
---[[
-	creates a derived signal that forwards values from all provided signals
-]]
-methods.Merge = function<P...>(self : classType<P...>, ... : classType<P...>) : classType<P...>
+module.Merge = function<P...>(self : classType<P...>, ... : classType<P...>) : classType<P...>
 	local signal = module.new() :: classType<P...>
 	local connections : {connectionClassType<P...>} = {
 		self:Connect(function(... : P...)
@@ -449,7 +484,7 @@ methods.Merge = function<P...>(self : classType<P...>, ... : classType<P...>) : 
 	return signal
 end
 
-methods._FireImp = function<P...>(
+module._FireImp = function<P...>(
 	self : classType<P...>,
 	behaviour : signalBehaviour,
 	... : P...
@@ -500,17 +535,11 @@ methods._FireImp = function<P...>(
 	end
 end
 
---[[
-	fires every connected callback with the provided values
-]]
-methods.Fire = function<P...>(self : classType<P...>, ... : P...)
+module.Fire = function<P...>(self : classType<P...>, ... : P...)
 	self:_FireImp(SIGNAL_BEHAVIOUR, ...)
 end
 
---[[
-	yields until the signal fires and returns the fired values
-]]
-methods.Wait = function<P...>(self : classType<P...>) : P...
+module.Wait = function<P...>(self : classType<P...>) : P...
 	local thread = coroutine.running()
 
 	newConnection(self, function(... : P...)
@@ -526,10 +555,7 @@ methods.Wait = function<P...>(self : classType<P...>) : P...
 	return coroutine.yield()
 end
 
---[[
-	yields until the signal fires or the timeout expires and returns whether it timed out followed by the fired values or no values on timeout
-]]
-methods.AWait = function<P...>(
+module.AWait = function<P...>(
 	self : classType<P...>,
 	timeoutDuration : number
 ) : (boolean, P...)
@@ -567,10 +593,7 @@ methods.AWait = function<P...>(
 	return coroutine.yield()
 end
 
---[[
-	returns every connection currently attached to the signal
-]]
-methods.GetConnections = function<P...>(self : classType<P...>) : {connectionClassType<P...>}
+module.GetConnections = function<P...>(self : classType<P...>) : {connectionClassType<P...>}
 	local connection = self._first
 	local connections = {}
 	
@@ -587,10 +610,7 @@ methods.GetConnections = function<P...>(self : classType<P...>) : {connectionCla
 	return connections
 end
 
---[[
-	disconnects every connection
-]]
-methods.DisconnectAll = function<P...>(self : classType<P...>)
+module.DisconnectAll = function<P...>(self : classType<P...>)
 	local connection = self._first
 	
 	while connection do
